@@ -1,110 +1,228 @@
 # Real-Time Chess Application
 
-A full-stack, real-time multiplayer chess application featuring live matchmaking, move validation, Stockfish AI integration, and a modern responsive interface.
+A full-stack chess application with user authentication, real-time multiplayer matchmaking, Stockfish bot play, and server-side move validation.
 
----
+## Features
 
-## 🚀 Features
+- User signup and login over HTTP with bcrypt password hashing and JWT authentication
+- Input validation with Zod and rate limiting with `express-rate-limit`
+- PostgreSQL persistence using Prisma ORM
+- Token-protected WebSocket connections sharing port `8080` with the HTTP server
+- Real-time two-player matchmaking and gameplay
+- Single-player mode against Stockfish API with a local `chess.js` fallback move generator
+- Client-side and server-side move validation using `chess.js`
+- Docker and Nginx setup for production builds
 
-- **♟️ Real-Time Multiplayer**: Instant matchmaking and live gameplay powered by WebSockets.
-- **🤖 Play vs Stockfish AI**: Challenge an AI opponent with engine integration.
-- **🎨 Modern UI/UX**: Built with React 19, Vite, Tailwind CSS, and Lucide icons.
-- **🔒 Move Validation**: Server-side and client-side move validation using `chess.js`.
-- **🐳 Dockerized Deployment**: Multi-stage Docker setup with Nginx reverse proxy for production environments.
+## Tech Stack
 
----
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, `chess.js`, `react-router-dom`, `lucide-react`
+- **Backend**: Node.js, TypeScript, Express 5, WebSocket (`ws`), `chess.js`, `bcrypt`, `jsonwebtoken`, `zod`, `express-rate-limit`
+- **Database**: PostgreSQL, Prisma ORM 7 (`@prisma/adapter-pg`)
+- **Deployment**: Docker, Docker Compose, Nginx
 
-## 🛠️ Tech Stack
-
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, `chess.js`, `react-router-dom`
-- **Backend**: Node.js, TypeScript, WebSocket (`ws`), `chess.js`, Stockfish engine integration
-- **DevOps & Hosting**: Docker, Docker Compose, Nginx
-
----
-
-## 📁 Repository Structure
+## Project Structure
 
 ```text
 .
-├── frontend/             # React + Vite client application
-├── wsbackend/            # Node.js + WebSocket server & game logic
-├── Dockerfile            # Multi-stage Docker container build
-├── docker-compose.yml    # Docker Compose setup for local production testing
-├── nginx.conf            # Nginx configuration for static assets & WS proxying
-├── package.json          # Root scripts for build and workspace execution
-└── start.sh              # Container startup script (Nginx + Backend)
+├── frontend/                   # React + Vite client application
+├── wsbackend/                  # Express HTTP auth + WebSocket game server
+│   ├── prisma/                 # Prisma schema and migrations
+│   └── src/
+│       ├── httpauth/           # Signup and login handlers
+│       ├── httproutes/         # Express route definitions
+│       ├── middleware/         # Rate limiter middleware
+│       ├── util/               # JWT verification helper
+│       ├── Game.ts             # Chess game state, validation, and bot moves
+│       ├── Maneger.ts          # User, matchmaking, and game manager
+│       ├── Stockfish.ts        # Stockfish API client and fallback move generator
+│       ├── index.ts            # Express and WebSocket server entry point
+│       ├── messages.ts         # WebSocket message type constants
+│       └── zod.ts              # Request validation schema
+├── Dockerfile                  # Multi-stage Docker build
+├── docker-compose.yml          # Docker Compose configuration
+├── nginx.conf                  # Nginx config for static assets and WS proxying
+├── package.json                # Root workspace scripts
+└── start.sh                    # Container startup script
 ```
 
----
+## Environment Variables
 
-## 🚦 Getting Started
+Create `wsbackend/.env` with the following variables:
+
+```env
+DATABASE_URL="postgresql://user:password@localhost:5432/chess"
+JWT_SECRET="your-secret-key"
+```
+
+Note: Make sure the key is spelled `JWT_SECRET` exactly. The HTTP auth handlers and WebSocket token verifier both depend on it.
+
+## Getting Started
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v20 or later recommended)
-- `npm` (comes with Node.js)
-- [Docker](https://www.docker.com/) & Docker Compose *(optional, for containerized run)*
+- Node.js (v20 or later recommended)
+- npm
+- PostgreSQL database
+- Docker and Docker Compose (optional)
 
----
+### Local Setup
 
-### Local Development Setup
-
-1. **Clone the repository**:
+1. Clone the repository:
    ```bash
    git clone https://github.com/adityasrivastava19/chess.git
    cd chess
    ```
 
-2. **Install dependencies**:
+2. Install dependencies:
    ```bash
-   # Install frontend dependencies
    cd frontend
    npm install
 
-   # Install backend dependencies
    cd ../wsbackend
    npm install
    ```
 
-3. **Start the backend server**:
+3. Configure `wsbackend/.env` with `DATABASE_URL` and `JWT_SECRET`.
+
+4. Apply database migrations and generate the Prisma client:
    ```bash
-   # From root or wsbackend folder
+   cd wsbackend
+   npx prisma migrate deploy
+   npx prisma generate
+   ```
+
+5. Start the backend server (from the root directory or `wsbackend`):
+   ```bash
    npm run dev:backend
    ```
-   *The WebSocket server runs on port 8080 by default.*
+   The HTTP and WebSocket server listens on port `8080`.
 
-4. **Start the frontend application**:
+6. Start the frontend in a separate terminal (from the root directory):
    ```bash
-   # In a new terminal window
    npm run dev:frontend
    ```
-   *Open your browser and navigate to `http://localhost:5173` (or the URL provided by Vite).*
-
----
+   Open `http://localhost:5173`.
 
 ### Running with Docker
-
-To run the complete production build using Docker Compose:
 
 ```bash
 docker compose up --build
 ```
 
-Access the application at `http://localhost:3000`.
+The application is served at `http://localhost:3000`.
 
----
+## API and WebSocket Flow
 
-## 📜 Available Scripts
+The HTTP server and WebSocket server share port `8080`. A client first authenticates over HTTP to receive a JWT, then opens a new WebSocket connection with that token.
+
+### HTTP Endpoints
+
+Both auth endpoints are rate-limited to 10 requests per 15 minutes.
+
+**Signup** - `POST /`
+
+Request body:
+```json
+{
+  "username": "player1",
+  "email": "player1@example.com",
+  "password": "Password@1"
+}
+```
+Password must be at least 5 characters and include an uppercase letter, a lowercase letter, a number, and a special character.
+
+Response: `200 OK`
+```json
+{
+  "message": "singed up ",
+  "token": "<JWT>"
+}
+```
+
+**Login** - `POST /login`
+
+Request body:
+```json
+{
+  "username": "player1",
+  "password": "Password@1"
+}
+```
+
+Response: `200 OK`
+```json
+{
+  "message": "loged in",
+  "token": "<JWT>"
+}
+```
+
+### WebSocket Connection
+
+Connect with the JWT from signup or login (without quotes around the token):
+
+```text
+ws://localhost:8080?token=<JWT>
+```
+
+Connections with a missing or invalid token are closed with code `1008`.
+
+### WebSocket Messages
+
+**Client to Server**
+
+Start a two-player game:
+```json
+{ "type": "init_game" }
+```
+
+Start a game against the bot:
+```json
+{ "type": "init_game_vs_bot" }
+```
+
+Make a move (`promotion` is optional):
+```json
+{
+  "type": "move",
+  "payload": {
+    "from": "e2",
+    "to": "e4"
+  }
+}
+```
+
+**Server to Client**
+
+Waiting for opponent:
+```json
+{ "type": "searching", "payload": "Searching for opponent..." }
+```
+
+Game started:
+```json
+{ "type": "init_game", "payload": { "color": "white" } }
+```
+
+Move update:
+```json
+{ "type": "move", "payload": { "from": "e7", "to": "e5" } }
+```
+
+Game over:
+```json
+{ "type": "game_over", "payload": { "winner": "white" } }
+```
+
+## Available Scripts
 
 From the root directory:
 
-- `npm run dev:frontend`: Starts the frontend development server.
-- `npm run dev:backend`: Compiles and starts the WebSocket backend server.
-- `npm run build`: Builds both frontend and backend for production.
-- `npm start`: Starts the compiled backend bundle.
+- `npm run dev:frontend`: Starts the Vite development server.
+- `npm run dev:backend`: Compiles TypeScript and starts the backend server.
+- `npm run build`: Builds both the frontend and backend.
+- `npm start`: Starts the compiled backend server.
 
----
-
-## 📄 License
+## License
 
 This project is open-source.
